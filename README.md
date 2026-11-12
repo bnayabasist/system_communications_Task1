@@ -1,1 +1,87 @@
-# system_communications_Task1
+# PCAP Dashboard
+
+Streamlit overview for a packet capture. This scaffold loads a PCAP or
+PCAPNG with pyshark (tshark) and shows basic stats: packet count, start,
+end, duration, top endpoints, and top protocols.
+
+HTTP matching, Plotly charts, and AI questions are later milestones. The
+analyzer registry is in place so those pieces can be added without editing
+the Streamlit entry point.
+
+## Wireshark and tshark on PATH
+
+pyshark does not decode packets itself. It runs the `tshark` executable
+shipped with Wireshark. Install Wireshark and make sure `tshark` is on
+your `PATH` before loading a capture.
+
+- **Windows:** Install Wireshark and include TShark. In the installer, enable
+  "Add Wireshark to the system PATH", or add `C:\Program Files\Wireshark`
+  yourself. The executable is `tshark.exe`.
+- **macOS:** `brew install --cask wireshark`, then confirm
+  `/Applications/Wireshark.app/Contents/MacOS` is on `PATH`, or set
+  `TSHARK_PATH` to `tshark` inside that app bundle.
+- **Linux:** `sudo apt install tshark` (or the equivalent package). The
+  binary is usually `/usr/bin/tshark`.
+
+Check the install:
+
+```bash
+tshark -v
+```
+
+If that command is not found, the dashboard raises a clear error instead of
+a pyshark traceback. You can also set the full executable path in `.env`
+(see `.env.example`):
+
+```bash
+cp .env.example .env
+# then edit TSHARK_PATH
+```
+
+Leave `TSHARK_PATH` empty when `tshark` is already on `PATH`.
+
+## Setup
+
+Python 3.11 or newer.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+On Windows, activate with `.venv\Scripts\activate`.
+
+## Run
+
+From the repository root:
+
+```bash
+streamlit run src/ui/app.py
+```
+
+Upload a `.pcap`, `.pcapng`, or `.cap` file, or type a path and press
+**Load capture**.
+
+## Tests
+
+```bash
+pytest
+```
+
+The tests cover a missing file, an empty capture, a missing tshark binary,
+summary math, and the analyzer registry. They do not need a real PCAP.
+
+## Layout
+
+```
+src/core/          models, pyshark loader, AnalyzerBase, registry
+src/analyzers/     HTTP stub, V2 flow stub, V3 protocol stub
+src/ui/app.py      upload or path, plus capture stats
+tests/             unit tests for the error paths and the registry
+```
+
+`src/ui/app.py` does not import pyshark. Only `src/core/pcap_loader.py` does.
+A new analyzer is a subclass in `src/analyzers/`; the registry discovers it,
+so `app.py` stays unchanged.
