@@ -1,0 +1,3 @@
+[browser]
+# Skip the first-run usage prompt so `streamlit run` opens the dashboard.
+gatherUsageStats = false

@@ -1,0 +1,10 @@
+# This scaffold imports streamlit, pyshark, python-dotenv, and pytest.
+# pandas, plotly, and openai are the locked stack for later milestones.
+# They are not imported here: no HTTP matching, no Plotly charts, no AI calls.
+streamlit>=1.39
+pyshark>=0.6
+pandas>=2.0
+plotly>=5.18
+openai>=1.40
+python-dotenv>=1.0
+pytest>=8.0
