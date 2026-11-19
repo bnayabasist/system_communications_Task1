@@ -1,12 +1,14 @@
 # PCAP Dashboard
 
-Streamlit overview for a packet capture. This scaffold loads a PCAP or
-PCAPNG with pyshark (tshark) and shows basic stats: packet count, start,
-end, duration, top endpoints, and top protocols.
+Streamlit overview for a packet capture. It loads a PCAP or PCAPNG with
+pyshark (tshark) and shows packet count, start, end, duration, top
+endpoints, and top protocols.
 
-HTTP matching, Plotly charts, and AI questions are later milestones. The
-analyzer registry is in place so those pieces can be added without editing
-the Streamlit entry point.
+HTTP requests are paired with responses and listed in a table. One Plotly
+chart shows response time per transaction, or the protocol mix when the
+capture has no HTTP timings. AI questions are a later milestone. The
+analyzer registry is in place so a new analyzer does not need a new branch
+in the Streamlit entry point.
 
 ## Wireshark and tshark on PATH
 
@@ -62,7 +64,10 @@ streamlit run src/ui/app.py
 ```
 
 Upload a `.pcap`, `.pcapng`, or `.cap` file, or type a path and press
-**Load capture**.
+**Load capture**. The page then shows the capture stats, the HTTP
+transaction table, and one chart. Pick a row in **Select a transaction**
+to see its fields. A red bar, and the flag `HTTP error`, means status 400
+or higher. `uncertain match` means the request had no response.
 
 ## Tests
 
@@ -71,15 +76,16 @@ pytest
 ```
 
 The tests cover a missing file, an empty capture, a missing tshark binary,
-summary math, and the analyzer registry. They do not need a real PCAP.
+summary math, the analyzer registry, and HTTP matching. Matching tests
+build `PacketRecord` lists in pytest. They do not need a real PCAP.
 
 ## Layout
 
 ```
 src/core/          models, pyshark loader, AnalyzerBase, registry
-src/analyzers/     HTTP stub, V2 flow stub, V3 protocol stub
-src/ui/app.py      upload or path, plus capture stats
-tests/             unit tests for the error paths and the registry
+src/analyzers/     HTTP matching, V2 flow stub, V3 protocol stub
+src/ui/app.py      upload or path, stats, HTTP table, one chart
+tests/             unit tests for the error paths, the registry, and HTTP matching
 ```
 
 `src/ui/app.py` does not import pyshark. Only `src/core/pcap_loader.py` does.

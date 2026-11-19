@@ -261,6 +261,82 @@ def test_packet_to_record_keeps_frames_without_ip() -> None:
     assert record.src_port is None
     assert record.protocol == "ARP"
     assert record.frame_number == 4
+    assert record.method is None
+    assert record.http_direction is None
+
+
+def test_packet_to_record_copies_http_request_and_response_fields() -> None:
+    class _Layer:
+        def __init__(self, **fields: object) -> None:
+            self._fields = fields
+
+        def __getattr__(self, name: str) -> object:
+            try:
+                return self._fields[name]
+            except KeyError as exc:
+                raise AttributeError(name) from exc
+
+    class _Request:
+        number = 1
+        sniff_timestamp = 10
+        length = 90
+        highest_layer = "HTTP"
+        ip = _Layer(src="10.0.0.5", dst="93.184.216.34")
+        tcp = _Layer(srcport="51000", dstport="80")
+        http = _Layer(
+            request_method="GET",
+            host="example.com",
+            request_uri="/get",
+            request="1",
+        )
+
+        def __getattr__(self, name: str) -> object:
+            raise AttributeError(name)
+
+    request = packet_to_record(_Request())
+    assert request.method == "GET"
+    assert request.host == "example.com"
+    assert request.uri == "/get"
+    assert request.status_code is None
+    assert request.http_direction == "request"
+
+    class _AbsoluteUri:
+        number = 3
+        sniff_timestamp = 11
+        length = 90
+        highest_layer = "HTTP"
+        ip = _Layer(src="10.0.0.5", dst="93.184.216.34")
+        tcp = _Layer(srcport="51000", dstport="80")
+        http = _Layer(
+            request_method="GET",
+            host="example.com",
+            request_full_uri="http://example.com/full",
+        )
+
+        def __getattr__(self, name: str) -> object:
+            raise AttributeError(name)
+
+    absolute = packet_to_record(_AbsoluteUri())
+    assert absolute.uri == "http://example.com/full"
+    assert absolute.http_direction == "request"
+
+    class _Response:
+        number = 2
+        sniff_timestamp = 10.2
+        length = 80
+        highest_layer = "HTTP"
+        ip = _Layer(src="93.184.216.34", dst="10.0.0.5")
+        tcp = _Layer(srcport="80", dstport="51000")
+        http = _Layer(response_code="404", response="True")
+
+        def __getattr__(self, name: str) -> object:
+            raise AttributeError(name)
+
+    response = packet_to_record(_Response())
+    assert response.method is None
+    assert response.uri is None
+    assert response.status_code == 404
+    assert response.http_direction == "response"
 
 
 def test_reader_closes_capture_and_wraps_tshark_failures(

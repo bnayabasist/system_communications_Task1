@@ -1,6 +1,6 @@
-# This scaffold imports streamlit, pyshark, python-dotenv, and pytest.
-# pandas, plotly, and openai are the locked stack for later milestones.
-# They are not imported here: no HTTP matching, no Plotly charts, no AI calls.
+# Runtime: streamlit, pyshark, pandas, plotly, python-dotenv.
+# openai is listed for a later AI milestone and is not imported yet.
+# pytest is for the unit tests.
 streamlit>=1.39
 pyshark>=0.6
 pandas>=2.0

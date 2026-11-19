@@ -1,8 +1,7 @@
-"""Capture overview screen.
+"""Capture overview: stats, HTTP transactions, and one chart.
 
 This module must not import pyshark. It only displays dataclasses returned
-by `PcapLoader`. Analyzer plugins are discovered elsewhere and are not
-rendered here; this screen is upload/select plus basic stats.
+by `PcapLoader` and the HTTP analyzer registered under the name "http".
 """
 
 from __future__ import annotations
@@ -10,7 +9,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -21,23 +20,29 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 from dotenv import load_dotenv
 
-from src.core.models import CaptureSummary
+from src.core.models import CaptureSummary, Evidence, HTTPTransaction, PacketRecord
 from src.core.pcap_loader import PcapFileNotFoundError, PcapLoadError, PcapLoader
+from src.core.registry import discover_analyzers
 
 _ALLOWED_SUFFIXES = {".pcap", ".pcapng", ".cap"}
+# 4xx and 5xx are drawn in red. A normal response stays blue.
+ERROR_BAR_COLOR = "#c0392b"
+OK_BAR_COLOR = "#2c7fb8"
 
 
 def main() -> None:
     # Load .env from the repo even when Streamlit's working directory differs.
     load_dotenv(_REPO_ROOT / ".env")
-    st.set_page_config(page_title="PCAP Dashboard", layout="centered")
+    st.set_page_config(page_title="PCAP Dashboard", layout="wide")
     st.title("PCAP Dashboard")
     st.write(
-        "Upload a capture or type a path. This screen shows capture stats only: "
-        "packet count, time span, top endpoints, and top protocols."
+        "Upload a capture or type a path. After it loads you get the capture "
+        "stats, the HTTP transactions, and one chart."
     )
 
     uploaded = st.file_uploader(
@@ -52,16 +57,24 @@ def main() -> None:
     if uploaded is not None and typed_path.strip():
         st.caption("Both an upload and a path are set. The upload is used.")
 
-    if not st.button("Load capture", type="primary"):
-        return
+    if st.button("Load capture", type="primary"):
+        try:
+            summary, packets = load_selected_view(uploaded, typed_path)
+        except PcapLoadError as exc:
+            st.error(str(exc))
+        else:
+            # The select box reruns the script, so the loaded capture has to
+            # survive that rerun. Otherwise the table would disappear.
+            st.session_state["capture_summary"] = summary
+            st.session_state["capture_packets"] = packets
 
-    try:
-        summary = load_selected_capture(uploaded, typed_path)
-    except PcapLoadError as exc:
-        st.error(str(exc))
+    summary = st.session_state.get("capture_summary")
+    packets = st.session_state.get("capture_packets")
+    if summary is None or packets is None:
         return
 
     render_summary(summary)
+    render_http_view(summary, packets)
 
 
 def load_selected_capture(uploaded: Any, typed_path: str) -> CaptureSummary:
@@ -71,9 +84,23 @@ def load_selected_capture(uploaded: Any, typed_path: str) -> CaptureSummary:
     path. The temp file is removed as soon as the summary is built.
     """
     path, cleanup = resolve_capture_location(uploaded, typed_path)
-    tshark_path = os.environ.get("TSHARK_PATH", "").strip() or None
     try:
-        return PcapLoader(tshark_path=tshark_path).load_summary(path)
+        return _loader().load_summary(path)
+    finally:
+        cleanup()
+
+
+def load_selected_view(
+    uploaded: Any, typed_path: str
+) -> tuple[CaptureSummary, tuple[PacketRecord, ...]]:
+    """Same file rules as `load_selected_capture`, plus every packet.
+
+    The HTTP table needs the packets. Reading them in the same call as the
+    summary avoids a second tshark pass.
+    """
+    path, cleanup = resolve_capture_location(uploaded, typed_path)
+    try:
+        return _loader().load_capture(path)
     finally:
         cleanup()
 
@@ -103,7 +130,7 @@ def resolve_capture_location(
 
 
 def render_summary(summary: CaptureSummary) -> None:
-    """Show the loader's dataclasses. No charts beyond the packet count."""
+    """Show the loader's overview numbers."""
     count_column, duration_column = st.columns(2)
     count_column.metric("Packets", summary.packet_count)
     duration_column.metric("Duration (seconds)", f"{summary.duration_seconds:.3f}")
@@ -125,6 +152,176 @@ def render_summary(summary: CaptureSummary) -> None:
             for item in summary.top_protocols
         ]
     )
+
+
+def render_http_view(summary: CaptureSummary, packets: Sequence[PacketRecord]) -> None:
+    """Transactions from the registered HTTP analyzer, then one chart."""
+    # The screen asks the registry by name so it does not construct classes.
+    result = discover_analyzers().get("http").analyze(packets)
+    caption, figure = choose_chart(summary, result.transactions)
+    st.subheader("Chart")
+    st.caption(caption)
+    st.plotly_chart(figure)
+
+    st.subheader("HTTP transactions")
+    st.write(result.summary)
+    if not result.transactions:
+        st.write("No HTTP transactions to select.")
+        return
+
+    st.dataframe(transaction_frame(result.transactions), hide_index=True)
+    labels = [transaction_label(tx) for tx in result.transactions]
+    selected = st.selectbox(
+        "Select a transaction",
+        options=list(range(len(result.transactions))),
+        format_func=lambda index: labels[index],
+    )
+    render_transaction_detail(result.transactions[selected], result.evidence)
+
+
+def choose_chart(
+    summary: CaptureSummary, transactions: Sequence[HTTPTransaction]
+) -> tuple[str, go.Figure]:
+    """Pick the one chart for this capture.
+
+    Response time is useful once a response was matched. With no HTTP
+    timings the protocol mix is the fallback, so the screen still has a figure.
+    """
+    timed = [tx for tx in transactions if tx.response_time_ms is not None]
+    if timed:
+        return (
+            "Each bar is one matched HTTP transaction. Red means status 400 or higher.",
+            response_time_figure(timed),
+        )
+    if transactions:
+        caption = (
+            "HTTP requests have no matched response, so there is no response time "
+            "to plot. The chart shows the protocol mix instead."
+        )
+    else:
+        caption = "No HTTP in this capture, so the chart shows the protocol mix."
+    return caption, protocol_mix_figure(summary)
+
+
+def response_time_figure(transactions: Sequence[HTTPTransaction]) -> go.Figure:
+    colors = [
+        ERROR_BAR_COLOR if is_http_error(tx.status_code) else OK_BAR_COLOR
+        for tx in transactions
+    ]
+    figure = go.Figure(
+        data=[
+            go.Bar(
+                x=[transaction_label(tx) for tx in transactions],
+                y=[tx.response_time_ms for tx in transactions],
+                marker_color=colors,
+            )
+        ]
+    )
+    figure.update_layout(
+        title="HTTP response time",
+        yaxis_title="Response time (ms)",
+        xaxis_title="Transaction",
+    )
+    return figure
+
+
+def protocol_mix_figure(summary: CaptureSummary) -> go.Figure:
+    figure = go.Figure(
+        data=[
+            go.Pie(
+                labels=[item.protocol for item in summary.top_protocols],
+                values=[item.packets for item in summary.top_protocols],
+            )
+        ]
+    )
+    figure.update_layout(title="Protocol mix")
+    return figure
+
+
+def transaction_frame(transactions: Sequence[HTTPTransaction]) -> pd.DataFrame:
+    rows = []
+    for tx in transactions:
+        rows.append(
+            {
+                "Method": _blank(tx.method),
+                "Host": _blank(tx.host),
+                "URI": _blank(tx.uri),
+                "Client IP": _blank(tx.src_ip),
+                "Client port": _blank(tx.src_port),
+                "Server IP": _blank(tx.dst_ip),
+                "Server port": _blank(tx.dst_port),
+                "Status": _blank(tx.status_code),
+                "Response ms": "" if tx.response_time_ms is None else f"{tx.response_time_ms:.3f}",
+                "Req frame": _blank(tx.request_frame),
+                "Resp frame": _blank(tx.response_frame),
+                "Flag": flag_text(tx),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def render_transaction_detail(tx: HTTPTransaction, evidence: Sequence[Evidence]) -> None:
+    st.subheader("Transaction details")
+    if is_http_error(tx.status_code):
+        st.error(f"HTTP status {tx.status_code} is an error (400 or higher).")
+    if tx.confidence < 1:
+        st.warning(
+            f"Uncertain match, confidence {tx.confidence:.2f}. "
+            "No later response reversed this request's 4-tuple."
+        )
+    rows = [
+        ("Method", tx.method),
+        ("Host", tx.host),
+        ("URI", tx.uri),
+        ("Client IP", tx.src_ip),
+        ("Client port", tx.src_port),
+        ("Server IP", tx.dst_ip),
+        ("Server port", tx.dst_port),
+        ("Status", tx.status_code),
+        ("Response time (ms)", None if tx.response_time_ms is None else f"{tx.response_time_ms:.3f}"),
+        ("Request frame", tx.request_frame),
+        ("Response frame", tx.response_frame),
+        ("Confidence", tx.confidence),
+    ]
+    st.table([{"Field": name, "Value": _blank(value)} for name, value in rows])
+    frames = {tx.request_frame, tx.response_frame}
+    related = [item for item in evidence if item.frame_number in frames]
+    if related:
+        st.write("Evidence")
+        st.table(
+            [{"Frame": item.frame_number, "Detail": item.detail} for item in related]
+        )
+
+
+def transaction_label(tx: HTTPTransaction) -> str:
+    status = str(tx.status_code) if tx.status_code is not None else "no response"
+    target = tx.uri or tx.host or "HTTP"
+    return f"frame {tx.request_frame}: {tx.method or '?'} {target} -> {status}"
+
+
+def flag_text(tx: HTTPTransaction) -> str:
+    flags: list[str] = []
+    if is_http_error(tx.status_code):
+        flags.append("HTTP error")
+    if tx.confidence < 1:
+        flags.append("uncertain match")
+    return ", ".join(flags)
+
+
+def is_http_error(status_code: int | None) -> bool:
+    # 4xx and 5xx are client and server errors. Redirects (3xx) stay unmarked.
+    return status_code is not None and status_code >= 400
+
+
+def _loader() -> PcapLoader:
+    tshark_path = os.environ.get("TSHARK_PATH", "").strip() or None
+    return PcapLoader(tshark_path=tshark_path)
+
+
+def _blank(value: object) -> str:
+    if value is None:
+        return ""
+    return str(value)
 
 
 def _format_timestamp(epoch_seconds: float) -> str:

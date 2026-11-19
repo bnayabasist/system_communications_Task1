@@ -24,6 +24,10 @@ class PacketRecord:
 
     Ports and IPs stay optional because non-IP frames (for example ARP)
     still count toward the capture size and the protocol list.
+
+    HTTP fields stay empty unless the packet carried an HTTP request or
+    status line. TLS on port 443 does not fill them, so the matcher cannot
+    invent a transaction from the port alone.
     """
 
     frame_number: int
@@ -34,6 +38,11 @@ class PacketRecord:
     src_port: int | None = None
     dst_port: int | None = None
     protocol: str | None = None
+    method: str | None = None
+    host: str | None = None
+    uri: str | None = None
+    status_code: int | None = None
+    http_direction: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,12 +97,12 @@ class Evidence:
 
 @dataclass(frozen=True)
 class HTTPTransaction:
-    """Fields a later HTTP matcher must fill.
+    """One HTTP request and the response that belongs to it, when we found one.
 
-    Defaults are empty on purpose: a request may have no response yet, and
-    this scaffold does not match packets. `confidence` stays 0 until a
-    matcher explains how sure the request/response pair is.
-    `src_ip` / `src_port` are the client; `dst_ip` / `dst_port` are the server.
+    `src_ip` / `src_port` are the client. `dst_ip` / `dst_port` are the server.
+    `confidence` is 1 when a later response reversed this request's TCP
+    4-tuple. A request with no such response keeps confidence below 1 and
+    leaves status, response time, and response frame empty.
     """
 
     method: str | None = None
@@ -118,13 +127,16 @@ class AnalysisResult:
     """What one analyzer returns to the UI.
 
     `evidence` is empty when the analyzer has nothing to defend yet.
-    Visuals are built separately so a result can be tested without Plotly.
+    `transactions` is filled by the HTTP matcher and stays empty for other
+    analyzers. Visuals are built separately so a result can be tested
+    without Plotly.
     """
 
     analyzer_name: str
     summary: str
     evidence: tuple[Evidence, ...] = ()
     confidence: float = 0.0
+    transactions: tuple[HTTPTransaction, ...] = ()
 
     def __post_init__(self) -> None:
         _check_confidence(self.confidence)
@@ -137,8 +149,7 @@ class VisualizationSpec:
     """A chart description, not a drawn figure.
 
     Why the analyzer does not build a Plotly object: the UI owns rendering.
-    This scaffold only displays a packet count, so stubs return no specs.
-    `kind` is a short name such as "count" for a later screen.
+    `kind` is a short name such as "response_time".
     """
 
     title: str
