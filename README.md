@@ -11,41 +11,10 @@ and cites frame numbers. The capture file is not sent. The analyzer registry
 is in place so a new analyzer does not need a new branch in the Streamlit
 entry point.
 
-## Wireshark and tshark on PATH
+## Install and run
 
-pyshark does not decode packets itself. It runs the `tshark` executable
-shipped with Wireshark. Install Wireshark and make sure `tshark` is on
-your `PATH` before loading a capture.
-
-- **Windows:** Install Wireshark and include TShark. In the installer, enable
-  "Add Wireshark to the system PATH", or add `C:\Program Files\Wireshark`
-  yourself. The executable is `tshark.exe`.
-- **macOS:** `brew install --cask wireshark`, then confirm
-  `/Applications/Wireshark.app/Contents/MacOS` is on `PATH`, or set
-  `TSHARK_PATH` to `tshark` inside that app bundle.
-- **Linux:** `sudo apt install tshark` (or the equivalent package). The
-  binary is usually `/usr/bin/tshark`.
-
-Check the install:
-
-```bash
-tshark -v
-```
-
-If that command is not found, the dashboard raises a clear error instead of
-a pyshark traceback. You can also set the full executable path in `.env`
-(see `.env.example`):
-
-```bash
-cp .env.example .env
-# then edit TSHARK_PATH
-```
-
-Leave `TSHARK_PATH` empty when `tshark` is already on `PATH`.
-
-## Setup
-
-Python 3.11 or newer.
+Python 3.11 or newer. From the repository root, this is enough to start
+the app. An API key is not required.
 
 ```bash
 python -m venv .venv
@@ -56,9 +25,18 @@ cp .env.example .env
 
 On Windows, activate with `.venv\Scripts\activate`.
 
-## Run
+pyshark does not decode packets. It runs the `tshark` executable from
+Wireshark. Check it with `tshark -v`. If that works, leave `TSHARK_PATH`
+empty in `.env`. If it does not, set `TSHARK_PATH` to the executable file:
 
-From the repository root:
+- Windows: `C:\Program Files\Wireshark\tshark.exe`
+- macOS: `/Applications/Wireshark.app/Contents/MacOS/tshark`
+- Linux: `/usr/bin/tshark`
+
+A folder is accepted when `tshark` (or `tshark.exe`) sits directly inside
+it. The app reads `.env` from the repository root, so the variable does
+not have to be exported in the shell. A missing `tshark` is reported as
+text, not as a pyshark traceback.
 
 ```bash
 streamlit run src/ui/app.py
@@ -92,6 +70,7 @@ src/core/          models, pyshark loader, AnalyzerBase, registry
 src/analyzers/     HTTP matching, V2 flow stub, V3 protocol stub
 src/ai/            question context and local answers, optional API client
 src/ui/app.py      upload or path, stats, HTTP table, one chart, questions
+docs/              ai_prompts_log.md: stub rules and the five fixture answers
 tests/             unit tests for the error paths, the registry, HTTP matching, and questions
 ```
 
