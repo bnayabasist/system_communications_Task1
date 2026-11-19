@@ -38,7 +38,8 @@ The stub picks one rule from the question text, in this order:
 6. Anything else — the context does not support the question.
 
 A transaction is named by a frame number (`frame 13` or `frame #13`), else
-by a URI such as `/v1`, else by the row selected on the page. One match is
+by a URI such as `/v1`, else by the row selected on the page. `/` by itself
+is the site root and counts as a URI, including in `for /?`. One match is
 required. Two matches, or none, is a refusal with no frames.
 
 Other rules the stub actually applies:
