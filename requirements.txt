@@ -1,5 +1,5 @@
 # Runtime: streamlit, pyshark, pandas, plotly, python-dotenv.
-# openai is listed for a later AI milestone and is not imported yet.
+# openai is optional at runtime. The question stub does not import it.
 # pytest is for the unit tests.
 streamlit>=1.39
 pyshark>=0.6
