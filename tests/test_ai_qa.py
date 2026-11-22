@@ -160,6 +160,29 @@ def test_status_code_of_the_named_transaction() -> None:
     assert "200" not in answer.text
 
 
+def test_status_code_of_the_root_uri() -> None:
+    # "for /?" used to match no path. The slash needs a following character
+    # in the first pattern, and "?" is not one, so the root page was refused.
+    context = {
+        "transactions": [
+            {
+                "method": "GET",
+                "host": "www.httpforever.co.uk",
+                "uri": "/",
+                "status_code": 200,
+                "response_time_ms": 174.183,
+                "request_frame": 4848,
+                "response_frame": 4893,
+                "confidence": 1.0,
+            }
+        ]
+    }
+    answer = answer_question("What status code was returned for /?", context)
+    assert answer.text == "GET / to www.httpforever.co.uk returned status 200."
+    assert answer.evidence_frames == (4848, 4893)
+    assert answer.confidence == 1.0
+
+
 def test_request_count_for_a_host_is_exact() -> None:
     answer = answer_question(
         "How many requests were sent to host example.com?",

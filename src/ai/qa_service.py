@@ -17,7 +17,9 @@ from typing import Any
 # is not also "frame 13".
 _FRAME_RE = re.compile(r"\bframe\s+#?\s*(\d+)\b", re.IGNORECASE)
 # A path in the question, stopping before the sentence's question mark.
-_URI_RE = re.compile(r"(/[^\s?,]+)")
+# "/" alone is the site root. The first alternative needs a character after
+# the slash, so the second one is what matches "for /?".
+_URI_RE = re.compile(r"(/[^\s?,]+|/)")
 _HOST_LABEL_RE = re.compile(
     r"\bhost\s+([a-z0-9-]+(?:\.[a-z0-9-]+)+)\b",
     re.IGNORECASE,
