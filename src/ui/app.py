@@ -1,7 +1,8 @@
-"""Capture overview: stats, HTTP transactions, and one chart.
+"""Capture overview: stats, HTTP transactions, one chart, and a question box.
 
 This module must not import pyshark. It only displays dataclasses returned
 by `PcapLoader` and the HTTP analyzer registered under the name "http".
+Questions are answered from those dataclasses. The capture file is not sent.
 """
 
 from __future__ import annotations
@@ -25,7 +26,15 @@ import plotly.graph_objects as go
 import streamlit as st
 from dotenv import load_dotenv
 
-from src.core.models import CaptureSummary, Evidence, HTTPTransaction, PacketRecord
+from src.ai.context_builder import build_context
+from src.ai.qa_service import Answer, answer_question, answer_with_api
+from src.core.models import (
+    AnalysisResult,
+    CaptureSummary,
+    Evidence,
+    HTTPTransaction,
+    PacketRecord,
+)
 from src.core.pcap_loader import PcapFileNotFoundError, PcapLoadError, PcapLoader
 from src.core.registry import discover_analyzers
 
@@ -67,6 +76,8 @@ def main() -> None:
             # survive that rerun. Otherwise the table would disappear.
             st.session_state["capture_summary"] = summary
             st.session_state["capture_packets"] = packets
+            # The previous answer cited frames from the previous file.
+            st.session_state.pop("qa_result", None)
 
     summary = st.session_state.get("capture_summary")
     packets = st.session_state.get("capture_packets")
@@ -165,18 +176,19 @@ def render_http_view(summary: CaptureSummary, packets: Sequence[PacketRecord]) -
 
     st.subheader("HTTP transactions")
     st.write(result.summary)
+    selected: int | None = None
     if not result.transactions:
         st.write("No HTTP transactions to select.")
-        return
-
-    st.dataframe(transaction_frame(result.transactions), hide_index=True)
-    labels = [transaction_label(tx) for tx in result.transactions]
-    selected = st.selectbox(
-        "Select a transaction",
-        options=list(range(len(result.transactions))),
-        format_func=lambda index: labels[index],
-    )
-    render_transaction_detail(result.transactions[selected], result.evidence)
+    else:
+        st.dataframe(transaction_frame(result.transactions), hide_index=True)
+        labels = [transaction_label(tx) for tx in result.transactions]
+        selected = st.selectbox(
+            "Select a transaction",
+            options=list(range(len(result.transactions))),
+            format_func=lambda index: labels[index],
+        )
+        render_transaction_detail(result.transactions[selected], result.evidence)
+    render_question(summary, result, selected)
 
 
 def choose_chart(
@@ -291,6 +303,72 @@ def render_transaction_detail(tx: HTTPTransaction, evidence: Sequence[Evidence])
         st.table(
             [{"Frame": item.frame_number, "Detail": item.detail} for item in related]
         )
+
+
+def render_question(
+    summary: CaptureSummary,
+    result: AnalysisResult,
+    selected_index: int | None,
+) -> None:
+    """Ask about the transactions already on screen.
+
+    The box stays on the local stub unless the user opts in. A key sitting
+    in the environment must not turn Ask into a network call.
+    """
+    st.subheader("Question")
+    st.caption(
+        "The answer uses the transactions on this page. The capture file is not included."
+    )
+    question = st.text_input(
+        "Ask about this capture",
+        placeholder="Which request was the slowest?",
+        key="qa_question",
+    )
+    use_api = st.checkbox("Use the API", value=False, key="qa_use_api")
+    if st.button("Ask"):
+        context = build_context(summary, result.transactions, result)
+        selected_frame = _selected_request_frame(result.transactions, selected_index)
+        if use_api and os.environ.get("OPENAI_API_KEY", "").strip():
+            answer = answer_with_api(
+                question,
+                context,
+                selected_request_frame=selected_frame,
+            )
+        else:
+            if use_api:
+                st.info("OPENAI_API_KEY is not set, so this answer is local.")
+            answer = answer_question(
+                question,
+                context,
+                selected_request_frame=selected_frame,
+            )
+        st.session_state["qa_result"] = answer
+
+    stored = st.session_state.get("qa_result")
+    if isinstance(stored, Answer):
+        show_answer(stored)
+
+
+def show_answer(answer: Answer) -> None:
+    frames = ", ".join(str(frame) for frame in answer.evidence_frames)
+    st.table(
+        [
+            {"Field": "Answer", "Value": answer.text},
+            {"Field": "Evidence frames", "Value": frames or "none"},
+            {"Field": "Confidence", "Value": f"{answer.confidence:.2f}"},
+        ]
+    )
+
+
+def _selected_request_frame(
+    transactions: Sequence[HTTPTransaction],
+    selected_index: int | None,
+) -> int | None:
+    if selected_index is None:
+        return None
+    if selected_index < 0 or selected_index >= len(transactions):
+        return None
+    return transactions[selected_index].request_frame
 
 
 def transaction_label(tx: HTTPTransaction) -> str:
