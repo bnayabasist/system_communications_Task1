@@ -1,107 +1,77 @@
-# AI prompt log
+# יומן פרומפטים
 
-The question box answers from the JSON built in `src/ai/context_builder.py`:
-the capture summary, the HTTP transactions on screen, and the analyzer
-evidence. The capture path and the raw bytes are not in that dict.
+תיבת השאלה עונה לפי JSON מ-`src/ai/context_builder.py`: סיכום ההקלטה, עסקאות ה-HTTP שעל המסך, וראיות המנתח. הנתיב לקובץ והבייטים הגולמיים אינם במילון.
 
-The default answerer is the stub in `src/ai/qa_service.py`. It does not
-read `OPENAI_API_KEY`. The system prompt below is sent only when **Use the
-API** is checked and the key is set. Tests use the stub.
+ברירת המחדל היא הסטאב ב-`src/ai/qa_service.py`. הוא אינו קורא את `OPENAI_API_KEY`. פרומפט המערכת נשלח רק כאשר **Use the API** מסומן וקיים מפתח. הבדיקות רצות על הסטאב.
 
-## System prompt
+## פרומפט המערכת
 
-Sent as the system message, with `temperature` 0 and a JSON object reply.
-The user message is the question, the selected request frame (or null),
-and the context. Nothing else.
+נשלח כהודעת system, עם `temperature` 0 ותשובה שהיא אובייקט JSON. הודעת המשתמש מכילה את השאלה, את פריים הבקשה שנבחר או `null`, ואת הקונטקסט.
 
 > Answer the question using only the JSON context. The context is a capture summary, HTTP transactions, and evidence frames. No capture file is available. If the context does not support the question, say so and use an empty evidence_frames list. Never invent a frame number. Reply with a JSON object with keys text, evidence_frames, and confidence. confidence is a number from 0 to 1.
 
-If the model names a frame that is not in the context, the whole reply is
-dropped. The page then shows no frames and confidence 0. A failed call does
-the same: "The API call failed. No frame was taken from it."
+פריים שהמודל מציין ואינו בקונטקסט פוסל את כל התשובה. המסך מציג אז רשימת פריימים ריקה ו-confidence 0. קריאה שנכשלה מחזירה: "The API call failed. No frame was taken from it."
 
-## Stub rules
+## כללי הסטאב
 
-Every answer is text, evidence frame numbers, and a confidence from 0 to 1.
-If the context cannot support the question, the text says so, the frame
-list is empty, and the confidence is 0. A frame we were not given is not
-cited, including a frame number the question itself typed.
+כל תשובה היא טקסט, מספרי פריים, ו-confidence בין 0 ל-1. כשהקונטקסט אינו תומך בשאלה, הטקסט אומר זאת, רשימת הפריימים ריקה, וה-confidence הוא 0. פריים שלא נמסר בקונטקסט אינו מצוטט, גם אם מספר הפריים הופיע בשאלה.
 
-The stub picks one rule from the question text, in this order:
+הסטאב בוחר כלל אחד לפי טקסט השאלה, בסדר הזה:
 
-1. `slowest` — slowest measured request.
-2. `status` — status code of the transaction the question names.
-3. `how many` or `number of requests` — how many requests went to one host.
-4. `method` or `uri` — method and URI of one frame. This is checked before
-   the stream rule, because both kinds of question can start with "what".
-5. `what happened`, `stream`, or `selected` — what happened on that socket.
-6. Anything else — the context does not support the question.
+1. `slowest` — הבקשה האיטית ביותר שיש לה זמן מדוד.
+2. `status` — קוד הסטטוס של העסקה שהשאלה מציינת.
+3. `how many` או `number of requests` — כמה בקשות נשלחו ל-Host אחד.
+4. `method` או `uri` — המתודה וה-URI של פריים אחד. נבדק לפני כלל ה-stream, כי שני סוגי השאלות יכולים להתחיל ב-what.
+5. `what happened`, `stream` או `selected` — מה קרה על הסוקט.
+6. כל השאר — הקונטקסט אינו תומך בשאלה.
 
-A transaction is named by a frame number (`frame 13` or `frame #13`), else
-by a URI such as `/v1`, else by the row selected on the page. `/` by itself
-is the site root and counts as a URI, including in `for /?`. One match is
-required. Two matches, or none, is a refusal with no frames.
+עסקה מזוהה לפי מספר פריים (`frame 13` או `frame #13`), ואם אין כזה לפי URI כגון `/v1`, ואם אין כזה לפי השורה שנבחרה במסך. `/` לבדו הוא שורש האתר ונחשב URI, כולל בשאלה `for /?`. נדרשת התאמה אחת. שתי התאמות, או אפס, הן סירוב בלי פריימים.
 
-Other rules the stub actually applies:
+- השוואת Host מדויקת אחרי אותיות קטנות. `example.com` אינו סופר את `api.example.com`.
+- פריים תשובה אינו חוזר על שורת הבקשה. המתודה וה-URI נלקחים מהעסקה שבבעלותה הפריים.
+- stream הוא כתובות הלקוח והשרת שעל העסקה. התשובה מכסה כל עסקה על אותה רביעייה. ה-confidence הוא הנמוך מבין השורות, כי הפסקה היא טענה אחת.
+- ספירת בקשות מצטטת רק פריימי בקשה. הספירה ודאית בהינתן השורות, ולכן ה-confidence נשאר 1.
 
-- Host compare is exact after lowercasing. `example.com` does not count
-  `api.example.com`.
-- A response frame does not repeat the request line. Method and URI still
-  come from the transaction that owns that frame.
-- A stream is the client and server addresses on the transaction. The
-  answer covers every transaction on that same 4-tuple. Confidence is the
-  lowest confidence on those rows, because the paragraph is one claim.
-- A request count cites the request frames only. The count itself is sure
-  given the rows we have, so its confidence stays 1.
+## הכשל: הבקשה האיטית ביותר
 
-## The miss: slowest request
+הגרסה הראשונה התייחסה ל-`response_time_ms` חסר כאל אינסוף. בפיקסצ'ר, `POST /hang` בלי תשובה (פריים 9) ניצח את `GET /get`, שלקח 500 ms. פריים 9 דווח כבקשה האיטית ביותר.
 
-The first version treated a missing `response_time_ms` as infinite. On the
-fixture below, the unanswered `POST /hang` (frame 9) then beat `GET /get`,
-which really took 500 ms. Frame 9 was reported as the slowest request.
+התיקון: זמן חסר אינו מדידה ואינו מתחרה. מדורגות רק עסקאות עם `response_time_ms`. אם לא נמדד זמן, הסטאב אומר שהקונטקסט אינו תומך בשאלה ואינו מצטט פריימים. כשכמה עסקאות חולקות את הזמן המנצח, מצוין פריים הבקשה המוקדם וה-confidence יורד ל-0.5.
 
-The fix: a missing time is not a measurement, so it does not compete. Only
-transactions with a `response_time_ms` are ranked. If none were measured,
-the stub says the context does not support the question and cites no
-frames. When several share the winning time, the earliest request frame
-is the one named, and the confidence drops to 0.5.
+## חמש שאלות הפיקסצ'ר
 
-## Five fixture questions
+הפיקסצ'ר נבנה ב-`tests/test_ai_qa.py` מאובייקטי `PacketRecord`. אין קובץ הקלטה.
 
-The fixture is built in `tests/test_ai_qa.py` from `PacketRecord` objects.
-No capture file.
-
-| Frame | What it is |
+| פריים | מה יש בו |
 | --- | --- |
-| 4 | `GET example.com /get` from `10.0.0.1:50000` to `10.0.0.2:80` |
-| 7 | status 200 for frame 4, 500 ms later |
-| 9 | `POST example.com /hang` on the same socket, no response |
-| 12 | `GET api.example.com /v1` from `10.0.0.1:50001` to `10.0.0.2:80` |
-| 13 | status 404 for frame 12, 250 ms later |
+| 4 | `GET example.com /get` מ-`10.0.0.1:50000` אל `10.0.0.2:80` |
+| 7 | סטטוס 200 לפריים 4, 500 ms אחר כך |
+| 9 | `POST example.com /hang` על אותו סוקט, בלי תשובה |
+| 12 | `GET api.example.com /v1` מ-`10.0.0.1:50001` אל `10.0.0.2:80` |
+| 13 | סטטוס 404 לפריים 12, 250 ms אחר כך |
 
 1. **Which request was the slowest?**
    `The slowest request is GET /get to example.com, 500.000 ms.`
-   Frames 4, 7. Confidence 1.0.
-   Frame 9 is not evidence. That is the miss above.
+   פריימים 4, 7. confidence 1.0.
+   פריים 9 אינו ראיה. זה הכשל שלמעלה.
 
 2. **What status code was returned for /v1?**
    `GET /v1 to api.example.com returned status 404.`
-   Frames 12, 13. Confidence 1.0.
-   The 200 on frame 7 belongs to a different transaction, so it is not used.
+   פריימים 12, 13. confidence 1.0.
+   ה-200 בפריים 7 שייך לעסקה אחרת.
 
 3. **How many requests were sent to host example.com?**
    `2 requests to example.com.`
-   Frames 4, 9. Confidence 1.0.
-   The request to `api.example.com` (frame 12) is not counted.
+   פריימים 4, 9. confidence 1.0.
+   הבקשה אל `api.example.com` (פריים 12) אינה נספרת.
 
 4. **What happened on the selected stream?**
-   The selected request frame is 4.
+   פריים הבקשה שנבחר הוא 4.
    `On 10.0.0.1:50000 -> 10.0.0.2:80: GET /get returned 200 in 500.000 ms (request frame 4, response frame 7). POST /hang has no matched response (frame 9).`
-   Frames 4, 7, 9. Confidence 0.5, because `/hang` was never matched.
-   Frames 12 and 13 are the other socket.
+   פריימים 4, 7, 9. confidence 0.5, כי `/hang` לא הותאם.
+   פריימים 12 ו-13 הם הסוקט השני.
 
 5. **What are the method and URI of frame 13?**
    `Frame 13 is GET /v1.`
-   Frames 12, 13. Confidence 1.0.
-   Frame 13 is the response. The method and URI are taken from the request
-   on the same transaction.
+   פריימים 12, 13. confidence 1.0.
+   פריים 13 הוא התשובה. המתודה וה-URI נלקחים מהבקשה של אותה עסקה.
