@@ -15,6 +15,8 @@ def test_packet_record_allows_non_ip_frames() -> None:
     assert record.src_ip is None
     assert record.dst_ip is None
     assert record.protocol is None
+    assert record.method is None
+    assert record.http_direction is None
 
 
 def test_http_transaction_has_the_fields_a_matcher_must_fill() -> None:

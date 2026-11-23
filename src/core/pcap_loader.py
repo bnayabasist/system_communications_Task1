@@ -46,7 +46,7 @@ class TsharkNotInstalledError(PcapLoadError):
 
 
 class PcapLoader:
-    """Build a `CaptureSummary` from a PCAP or PCAPNG path.
+    """Build a `CaptureSummary` and the packet list from a PCAP or PCAPNG path.
 
     `tshark_path` is an optional executable path or a directory that
     contains the executable. Leave it empty to search PATH.
@@ -60,6 +60,17 @@ class PcapLoader:
 
         Missing files and empty files fail before tshark is started so those
         cases stay easy to test on a machine without Wireshark.
+        """
+        summary, _packets = self.load_capture(capture_path, top_n=top_n)
+        return summary
+
+    def load_capture(
+        self, capture_path: str | Path, *, top_n: int = 10
+    ) -> tuple[CaptureSummary, tuple[PacketRecord, ...]]:
+        """Read the file once and return the overview plus every packet.
+
+        The screen shows both the stats and the HTTP table. A second tshark
+        pass would be slower and could disagree if the file changed.
         """
         if top_n < 1:
             raise ValueError("top_n must be at least 1")
@@ -80,7 +91,7 @@ class PcapLoader:
             raise EmptyCaptureError(
                 f"Capture is empty: {path} contains no packets."
             )
-        return summarize_packets(records, top_n=top_n)
+        return summarize_packets(records, top_n=top_n), tuple(records)
 
     def _read_packet_records(self, capture_path: Path, tshark_executable: str) -> list[PacketRecord]:
         """Dissect the file. pyshark is imported here, not at module import."""
@@ -172,6 +183,7 @@ def packet_to_record(packet: Any) -> PacketRecord:
     src_port = _optional_int(_layer_text(packet, ("tcp", "udp"), "srcport"))
     dst_port = _optional_int(_layer_text(packet, ("tcp", "udp"), "dstport"))
     timestamp_text = _text(getattr(packet, "sniff_timestamp", None))
+    method, host, uri, status_code, http_direction = _http_fields(packet)
     return PacketRecord(
         frame_number=_optional_int(getattr(packet, "number", None)) or 0,
         timestamp=float(timestamp_text) if timestamp_text is not None else 0.0,
@@ -181,7 +193,73 @@ def packet_to_record(packet: Any) -> PacketRecord:
         src_port=src_port,
         dst_port=dst_port,
         protocol=_text(getattr(packet, "highest_layer", None)) or "UNKNOWN",
+        method=method,
+        host=host,
+        uri=uri,
+        status_code=status_code,
+        http_direction=http_direction,
     )
+
+
+def _http_fields(
+    packet: Any,
+) -> tuple[str | None, str | None, str | None, int | None, str | None]:
+    """Copy the HTTP layer into plain values.
+
+    The matcher never sees the pyshark packet. Direction is decided here so
+    a later step can tell a request from a response without guessing from
+    the port (443 is often TLS and has no HTTP fields at all).
+    """
+    method = _layer_text(packet, ("http",), "request_method")
+    host = _layer_text(packet, ("http",), "host")
+    uri = _layer_text(packet, ("http",), "request_uri")
+    if uri is None:
+        # Some tshark builds fill only the absolute form of the URI.
+        uri = _layer_text(packet, ("http",), "request_full_uri")
+    status_code = _optional_int(_layer_text(packet, ("http",), "response_code"))
+    direction = _http_direction(
+        method=method,
+        status_code=status_code,
+        request_flag=_layer_text(packet, ("http",), "request"),
+        response_flag=_layer_text(packet, ("http",), "response"),
+    )
+    return method, host, uri, status_code, direction
+
+
+def _http_direction(
+    *,
+    method: str | None,
+    status_code: int | None,
+    request_flag: str | None,
+    response_flag: str | None,
+) -> str | None:
+    """Return "request", "response", or None.
+
+    A method is a request line and a status code is a status line. The
+    boolean flags only help when tshark marked the side but left the line
+    blank. If both a method and a status are present, keep the request:
+    dropping it would hide the transaction the response belongs to.
+    """
+    if method is not None:
+        return "request"
+    if status_code is not None:
+        return "response"
+    request_marked = _tshark_flag(request_flag)
+    response_marked = _tshark_flag(response_flag)
+    if request_marked and not response_marked:
+        return "request"
+    if response_marked and not request_marked:
+        return "response"
+    if request_marked:
+        return "request"
+    return None
+
+
+def _tshark_flag(value: str | None) -> bool:
+    # tshark prints these booleans as 1/0 or True/False depending on version.
+    if value is None:
+        return False
+    return value.strip().lower() in {"1", "true", "yes"}
 
 
 def resolve_tshark_executable(explicit_path: str | None = None) -> str:

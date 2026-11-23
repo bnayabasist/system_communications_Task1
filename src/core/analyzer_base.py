@@ -38,7 +38,5 @@ class AnalyzerBase(ABC):
         """Describe charts for a result this analyzer produced.
 
         The result is passed in so the analyzer does not have to remember
-        the last run. Returning specs (not figures) keeps Plotly out of
-        this layer. This scaffold expects no charts beyond a packet count
-        rendered by the UI itself.
+        the last run. Returning specs (not figures) keeps Plotly in the UI.
         """
