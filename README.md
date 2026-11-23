@@ -11,19 +11,18 @@ and cites frame numbers. The capture file is not sent. The analyzer registry
 is in place so a new analyzer does not need a new branch in the Streamlit
 entry point.
 
-## Install and run
+## Run
 
-Python 3.11 or newer. From the repository root, this is enough to start
-the app. An API key is not required.
+Python 3.11 or newer, and Wireshark so that `tshark` exists. An API key
+is not required. From the repository folder:
 
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-```
+- Windows: double-click `run.bat`, or in PowerShell run `.\run.bat`
+- macOS and Linux: `./run.sh`
 
-On Windows, activate with `.venv\Scripts\activate`.
+The script creates `.venv`, installs the packages, copies `.env.example`
+to `.env` when `.env` is missing, and opens the page. Leave the window
+open. Do not type `streamlit` by itself: on Windows that command is not
+on PATH. The script calls it through the virtualenv Python.
 
 pyshark does not decode packets. It runs the `tshark` executable from
 Wireshark. Check it with `tshark -v`. If that works, leave `TSHARK_PATH`
@@ -38,25 +37,29 @@ it. The app reads `.env` from the repository root, so the variable does
 not have to be exported in the shell. A missing `tshark` is reported as
 text, not as a pyshark traceback.
 
-```bash
-streamlit run src/ui/app.py
-```
-
 Upload a `.pcap`, `.pcapng`, or `.cap` file, or type a path and press
-**Load capture**. The page then shows the capture stats, the HTTP
-transaction table, and one chart. Pick a row in **Select a transaction**
-to see its fields. A red bar, and the flag `HTTP error`, means status 400
-or higher. `uncertain match` means the request had no response.
+**Load capture**. Scroll past Top protocols. Below that are the chart,
+the HTTP transaction table, and **Question**. Pick a row in **Select a
+transaction** to see its fields. A red bar, and the flag `HTTP error`,
+means status 400 or higher. `uncertain match` means the request had no
+response.
 
 Under **Question**, type a question and press **Ask**. The answer, the
 evidence frames, and a confidence score use the transactions on the page.
-**Use the API** is off by default. It calls the optional client only when
-`OPENAI_API_KEY` is set in `.env`. With no key, Ask stays local.
+**Use the API** stays off. Ask then answers on this machine. Check it
+only when `OPENAI_API_KEY` is set in `.env`, and start `run.bat` again
+after saving the key. With no key, Ask stays local.
 
 ## Tests
 
 ```bash
-pytest
+.venv/bin/python -m pytest
+```
+
+On Windows:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
 ```
 
 The tests cover a missing file, an empty capture, a missing tshark binary,
