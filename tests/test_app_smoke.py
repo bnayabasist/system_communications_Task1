@@ -174,7 +174,8 @@ def test_http_table_selects_a_transaction_and_marks_errors(
     assert "404" in frame["Status"].tolist()
     assert "HTTP error" in frame["Flag"].tolist()
     assert "uncertain match" in frame["Flag"].tolist()
-    assert len(app.selectbox) == 1
+    # V2 adds "Select a flow" after the transaction picker; it stays first.
+    assert [box.label for box in app.selectbox] == ["Select a transaction", "Select a flow"]
     assert any("404" in option for option in app.selectbox[0].options)
 
     app.selectbox[0].set_value(1).run()

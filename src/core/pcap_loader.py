@@ -198,7 +198,64 @@ def packet_to_record(packet: Any) -> PacketRecord:
         uri=uri,
         status_code=status_code,
         http_direction=http_direction,
+        **_flow_fields(packet),
     )
+
+
+# How much application payload a record keeps as text. Our JSON messages are
+# a few hundred bytes; a cap keeps a large HTTP capture from filling memory.
+_PAYLOAD_TEXT_LIMIT = 2048
+
+
+def _flow_fields(packet: Any) -> dict[str, Any]:
+    """Fields the V2 flow analyzer needs (task 2).
+
+    Size: the IP total length (IPv4 `ip.len`, IPv6 payload length + 40-byte
+    header). Unlike the frame length it does not depend on the link layer:
+    a Windows loopback capture has a 4-byte header where Ethernet has 14.
+    Payload: `tcp.len`, or the UDP length minus its 8-byte header. Flags:
+    the TCP flags as an integer (0x02 SYN, 0x10 ACK, 0x01 FIN, 0x04 RST).
+    """
+    transport = _text(getattr(packet, "transport_layer", None))
+    ip_length = _optional_int(_layer_text(packet, ("ip",), "len"))
+    if ip_length is None:
+        ipv6_payload = _optional_int(_layer_text(packet, ("ipv6",), "plen"))
+        ip_length = ipv6_payload + 40 if ipv6_payload is not None else None
+    payload_length: int | None = None
+    if transport == "TCP":
+        payload_length = _optional_int(_layer_text(packet, ("tcp",), "len"))
+    elif transport == "UDP":
+        udp_length = _optional_int(_layer_text(packet, ("udp",), "length"))
+        payload_length = max(udp_length - 8, 0) if udp_length is not None else None
+    flags_text = _layer_text(packet, ("tcp",), "flags")
+    tcp_flags: int | None = None
+    if flags_text is not None:
+        try:
+            tcp_flags = int(flags_text, 16) if flags_text.lower().startswith("0x") else int(flags_text)
+        except ValueError:
+            tcp_flags = None
+    stream_index = _optional_int(_layer_text(packet, ("tcp", "udp"), "stream"))
+    return {
+        "transport": transport,
+        "ip_length": ip_length,
+        "payload_length": payload_length,
+        "tcp_flags": tcp_flags,
+        "stream_index": stream_index,
+        "payload_text": _payload_text(packet),
+    }
+
+
+def _payload_text(packet: Any) -> str | None:
+    """Application bytes as text, when tshark shows them (hex "7b:22:...")."""
+    hex_text = _layer_text(packet, ("tcp", "udp"), "payload") or _layer_text(packet, ("data",), "data")
+    if not hex_text:
+        return None
+    digits = hex_text.replace(":", "")[: _PAYLOAD_TEXT_LIMIT * 2]
+    try:
+        raw = bytes.fromhex(digits)
+    except ValueError:
+        return None
+    return raw.decode("utf-8", errors="replace")
 
 
 def _http_fields(
