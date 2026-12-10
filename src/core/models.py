@@ -43,6 +43,14 @@ class PacketRecord:
     uri: str | None = None
     status_code: int | None = None
     http_direction: str | None = None
+    # V2 (task 2) flow fields. All optional, so V1 code and tests that build
+    # records without them keep working.
+    transport: str | None = None
+    ip_length: int | None = None
+    payload_length: int | None = None
+    tcp_flags: int | None = None
+    stream_index: int | None = None
+    payload_text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -123,6 +131,60 @@ class HTTPTransaction:
 
 
 @dataclass(frozen=True)
+class Flow:
+    """One conversation between two endpoints (task 2).
+
+    Identity: transport + the two (IP, port) endpoints, in either order (a
+    bidirectional 5-tuple). A new TCP SYN on a tuple whose previous
+    connection already ended starts a new flow, so a reused port is not
+    merged into the old connection.
+
+    `client_*` opened the conversation and `server_*` answered.
+    `client_rule` records how that was decided ("SYN", "SYN-ACK",
+    "well-known port", "ephemeral port", "first packet"), so the UI can say
+    how sure the direction is.
+    """
+
+    flow_id: int
+    transport: str
+    client_ip: str
+    client_port: int
+    server_ip: str
+    server_port: int
+    client_rule: str
+    packets: tuple[PacketRecord, ...]
+
+    @property
+    def start_time(self) -> float:
+        return self.packets[0].timestamp
+
+    @property
+    def end_time(self) -> float:
+        return self.packets[-1].timestamp
+
+    @property
+    def packet_count(self) -> int:
+        return len(self.packets)
+
+    @property
+    def duration_seconds(self) -> float:
+        return self.end_time - self.start_time
+
+    def direction(self, packet: PacketRecord) -> int:
+        """+1 when the client sent `packet`, -1 when the server did."""
+        if (packet.src_ip, packet.src_port) == (self.client_ip, self.client_port):
+            return 1
+        return -1
+
+    @property
+    def label(self) -> str:
+        return (
+            f"#{self.flow_id} {self.transport} {self.client_ip}:{self.client_port}"
+            f" -> {self.server_ip}:{self.server_port} ({self.packet_count} packets)"
+        )
+
+
+@dataclass(frozen=True)
 class AnalysisResult:
     """What one analyzer returns to the UI.
 
@@ -137,6 +199,7 @@ class AnalysisResult:
     evidence: tuple[Evidence, ...] = ()
     confidence: float = 0.0
     transactions: tuple[HTTPTransaction, ...] = ()
+    flows: tuple["Flow", ...] = ()
 
     def __post_init__(self) -> None:
         _check_confidence(self.confidence)

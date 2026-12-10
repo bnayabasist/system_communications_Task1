@@ -86,6 +86,7 @@ def main() -> None:
 
     render_summary(summary)
     render_http_view(summary, packets)
+    render_flow_view(packets)
 
 
 def load_selected_capture(uploaded: Any, typed_path: str) -> CaptureSummary:
@@ -189,6 +190,128 @@ def render_http_view(summary: CaptureSummary, packets: Sequence[PacketRecord]) -
         )
         render_transaction_detail(result.transactions[selected], result.evidence)
     render_question(summary, result, selected)
+
+
+def render_flow_view(packets: Sequence[PacketRecord]) -> None:
+    """V2 (task 2): pick a flow, see who is client and server, and its features."""
+    analyzer = discover_analyzers().get("flow")
+    result = analyzer.analyze(packets)
+    window = analyzer.feature_window
+    st.header("Flows (V2)")
+    st.caption(
+        "A flow is TCP or UDP plus the two IP:port endpoints, in either order. "
+        "The client is the side that sent the SYN; without a handshake, the side "
+        "with the higher (ephemeral) port. Direction: +1 client to server, -1 "
+        f"server to client. Features use the first {window} packets; size is the IP "
+        "total length and includes packets without payload (ACK). Fewer packets "
+        "are padded with size 0, direction 0, IAT 0."
+    )
+    st.write(result.summary)
+    if not result.flows:
+        return
+
+    st.dataframe(flow_frame(result.flows), hide_index=True)
+    flow = st.selectbox(
+        "Select a flow",
+        options=list(result.flows),
+        format_func=lambda item: item.label,
+    )
+    features = analyzer.features(flow)
+
+    client_column, server_column = st.columns(2)
+    client_column.metric("Client (source)", f"{flow.client_ip}:{flow.client_port}")
+    server_column.metric("Server (destination)", f"{flow.server_ip}:{flow.server_port}")
+    st.write(
+        f"Transport: {flow.transport}. Client decided by: {flow.client_rule}. "
+        f"Start: {_format_timestamp(flow.start_time)}. End: {_format_timestamp(flow.end_time)}. "
+        f"Packets: {flow.packet_count}. Duration: {flow.duration_seconds:.6f} s."
+    )
+
+    st.subheader(f"First {window} packets")
+    st.caption(f"{features.real_packets} real packets, {window - features.real_packets} padding rows.")
+    st.plotly_chart(packet_sequence_figure(features))
+    st.dataframe(packet_window_frame(flow, features), hide_index=True)
+
+    st.subheader("Basic features")
+    st.table(
+        [
+            {"Feature": "Packets client to server", "Value": str(features.packets_c2s)},
+            {"Feature": "Packets server to client", "Value": str(features.packets_s2c)},
+            {"Feature": "Bytes client to server", "Value": str(features.bytes_c2s)},
+            {"Feature": "Bytes server to client", "Value": str(features.bytes_s2c)},
+            {"Feature": "Duration of the window (s)", "Value": f"{features.duration_seconds:.6f}"},
+        ]
+    )
+    st.subheader("Extra features")
+    row = features.as_row()
+    st.table(
+        [
+            {"Feature": name, "Value": _blank(row[name]), "What it tells": text}
+            for name, text in analyzer.feature_help.items()
+        ]
+    )
+    all_rows = [
+        {"flow_id": item.flow_id, "transport": item.transport,
+         "client": f"{item.client_ip}:{item.client_port}",
+         "server": f"{item.server_ip}:{item.server_port}",
+         **analyzer.features(item).as_row()}
+        for item in result.flows
+    ]
+    st.download_button(
+        "Download features of all flows (CSV)",
+        data=pd.DataFrame(all_rows).to_csv(index=False).encode("utf-8"),
+        file_name="flow_features.csv",
+        mime="text/csv",
+    )
+
+
+def flow_frame(flows: Sequence[Any]) -> pd.DataFrame:
+    return pd.DataFrame(
+        [
+            {
+                "Flow": flow.flow_id,
+                "Transport": flow.transport,
+                "Client": f"{flow.client_ip}:{flow.client_port}",
+                "Server": f"{flow.server_ip}:{flow.server_port}",
+                "Start": _format_timestamp(flow.start_time),
+                "End": _format_timestamp(flow.end_time),
+                "Packets": flow.packet_count,
+                "Client by": flow.client_rule,
+            }
+            for flow in flows
+        ]
+    )
+
+
+def packet_window_frame(flow: Any, features: Any) -> pd.DataFrame:
+    rows = []
+    for index in range(features.window):
+        packet = flow.packets[index] if index < features.real_packets else None
+        rows.append(
+            {
+                "#": index + 1,
+                "Frame": packet.frame_number if packet else None,
+                "Size (IP bytes)": features.sizes[index],
+                "Direction": features.directions[index],
+                "IAT (ms)": round(features.iats[index] * 1000, 3),
+                "Payload bytes": (packet.payload_length or 0) if packet else None,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def packet_sequence_figure(features: Any) -> go.Figure:
+    """Size times direction: bars up are client to server, bars down server to client."""
+    signed = [size * direction for size, direction in zip(features.sizes, features.directions)]
+    colors = [OK_BAR_COLOR if value >= 0 else "#e6550d" for value in signed]
+    figure = go.Figure(go.Bar(x=list(range(1, features.window + 1)), y=signed, marker_color=colors))
+    figure.update_layout(
+        title="Packet size by direction (up: client to server, down: server to client)",
+        xaxis_title="Packet number in the flow",
+        yaxis_title="IP bytes × direction",
+        height=320,
+    )
+    return figure
 
 
 def choose_chart(
