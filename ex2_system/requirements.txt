@@ -1,0 +1,7 @@
+# The client, server and proxy use only the Python standard library.
+# Optional: a real GPT answer in server.call_gpt() (otherwise the stub answers).
+python-dotenv>=1.0.1
+openai>=1.0.0
+
+# Optional: running the tests with `python -m pytest tests`
+pytest>=8.0
